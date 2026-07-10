@@ -80,8 +80,6 @@ def _determine_runtime_path(path, basename):
 
 
 class BgUtilScriptPTPBase(BgUtilPTPBase, abc.ABC):
-    _GET_SCRIPT_VSN_TIMEOUT = 15.0
-
     @staticmethod
     def _jsrt_vsn_tup(v: str):
         return tuple(int_or_none(x, default=0) for x in v.split('.'))
@@ -199,7 +197,7 @@ class BgUtilScriptPTPBase(BgUtilPTPBase, abc.ABC):
             return False
         stdout, _, returncode = Popen.run(
             [self._jsrt_path, *self._jsrt_args(), script_path, '--version'],
-            env=self._jsrt_envs(), timeout=self._GET_SCRIPT_VSN_TIMEOUT,
+            env=self._jsrt_envs(), timeout=30.0,
             text=True, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
         stdout = stdout.strip()
         if returncode:
