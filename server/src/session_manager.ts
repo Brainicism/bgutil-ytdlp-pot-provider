@@ -1,4 +1,4 @@
-import axios, { AxiosRequestConfig } from "axios";
+import axios, { AxiosRequestConfig, AxiosResponse } from "axios";
 import {
     buildURL,
     getHeaders,
@@ -11,10 +11,12 @@ import type {
 } from "bgutils-js/shared-types";
 import { BotGuardClient } from "bgutils-js/botguard";
 import { WebPoMinter } from "bgutils-js/webpo";
-import { Agent } from "node:https";
+import http from "node:http";
+import https, { Agent } from "node:https";
 import { ProxyAgent } from "proxy-agent";
 import { JSDOM } from "jsdom";
 import { Innertube, Context as InnertubeContext } from "youtubei.js";
+import { strerror } from "./utils.ts";
 
 interface PotContext {
     fetch: typeof fetch;
@@ -36,6 +38,22 @@ const SUPPORTED_PROXY_PROTOCOLS = new Set([
     "socks5:",
     "socks5h:",
 ]);
+
+// YouTube's homepage response headers can exceed Node's 16 KiB default. Axios
+// does not expose `maxHeaderSize`, so use a small transport shim to pass it to
+// the underlying request. The custom transport still uses the configured
+// http(s) agent, including proxy agents.
+const MAX_RESPONSE_HEADER_BYTES = 64 * 1024;
+const MAX_REDIRECTS = 5;
+const bgTransport = {
+    request(options: any, callback: any) {
+        options.maxHeaderSize = MAX_RESPONSE_HEADER_BYTES;
+        return (options.protocol === "https:" ? https : http).request(
+            options,
+            callback,
+        );
+    },
+};
 
 export class InvalidProxyError extends Error {
     constructor(message: string, options?: ErrorOptions) {
@@ -312,8 +330,11 @@ export class SessionManager {
             this.logger.debug("Using challenge from the homepage (patched)");
             return bgChallenge as ChallengeData;
         } catch (e) {
+            // Surface the underlying cause: the wrapper error only says the
+            // retries were exhausted, which hides whether the request was
+            // rate limited, rejected by the proxy, or failed at the TLS layer.
             this.logger.warn(
-                `homepage-challenge: failed (${e?.message}), falling back`,
+                `homepage-challenge: failed (${strerror(e?.cause ?? e)}), falling back`,
             );
             return undefined;
         }
@@ -520,11 +541,41 @@ export class SessionManager {
                         headers: options?.headers,
                         params: options?.params,
                         httpsAgent: proxySpec.asDispatcher(logger),
+                        transport: bgTransport,
                         proxy: false,
+                        // Redirects are followed below so the custom transport
+                        // can keep applying maxHeaderSize to every hop.
+                        validateStatus: (status) =>
+                            status >= 200 && status < 400,
                     };
-                    const response = await (method === "GET"
-                        ? axios.get(url, axiosOpt)
-                        : axios.post(url, options?.body, axiosOpt));
+                    let currentUrl = String(url);
+                    let response: AxiosResponse;
+                    for (let redirects = 0; ; redirects++) {
+                        response = await axios.request({
+                            ...axiosOpt,
+                            url: currentUrl,
+                            method,
+                            data: method === "GET" ? undefined : options?.body,
+                        });
+                        if (response.status < 300 || response.status >= 400) {
+                            break;
+                        }
+                        const location = response.headers?.location;
+                        if (!location) {
+                            throw new Error(
+                                `Redirect response from ${currentUrl} is missing a Location header`,
+                            );
+                        }
+                        if (redirects >= MAX_REDIRECTS) {
+                            throw new Error(
+                                `Too many redirects fetching ${url}`,
+                            );
+                        }
+                        currentUrl = new URL(
+                            String(location),
+                            currentUrl,
+                        ).toString();
+                    }
 
                     return {
                         ok: response.status >= 200 && response.status < 300,
