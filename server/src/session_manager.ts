@@ -15,6 +15,7 @@ import { Agent } from "node:https";
 import { ProxyAgent } from "proxy-agent";
 import { JSDOM } from "jsdom";
 import { Innertube, Context as InnertubeContext } from "youtubei.js";
+import { strerror } from "./utils.ts";
 
 interface PotContext {
     fetch: typeof fetch;
@@ -312,8 +313,11 @@ export class SessionManager {
             this.logger.debug("Using challenge from the homepage (patched)");
             return bgChallenge as ChallengeData;
         } catch (e) {
+            // Surface the underlying cause: the wrapper error only says the
+            // retries were exhausted, which hides whether the request was
+            // rate limited, rejected by the proxy, or failed at the TLS layer.
             this.logger.warn(
-                `homepage-challenge: failed (${e?.message}), falling back`,
+                `homepage-challenge: failed (${strerror(e?.cause ?? e)}), falling back`,
             );
             return undefined;
         }
