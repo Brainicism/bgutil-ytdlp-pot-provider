@@ -12,6 +12,7 @@ from typing import Iterable
 
 from yt_dlp.extractor.youtube.pot.provider import (
     PoTokenProviderError,
+    PoTokenProviderRejectedRequest,
     PoTokenRequest,
     PoTokenResponse,
     register_preference,
@@ -26,7 +27,7 @@ from yt_dlp_plugins.extractor.getpot_bgutil import BgUtilPTPBase
 _FALLBACK_PATHEXT = ('.COM', '.EXE', '.BAT', '.CMD')
 
 
-# Copied from https://github.com/yt-dlp/yt-dlp/blob/d9813a3da6959662841dfb34cad0ee6c07a65d1e/yt_dlp/utils/_jsruntime.py#L16-L64
+# Copied from https://github.com/yt-dlp/yt-dlp/blob/74783ff0fa868813bbecce7f9ba6e1c964e4ca8d/yt_dlp/utils/_jsruntime.py#L16-L64
 # NOTE: keep in sync with upstream
 def _find_exe(basename: str) -> str:
     # Check in Python "scripts" path, e.g. for pipx-installed binaries
@@ -110,30 +111,22 @@ class BgUtilScriptPTPBase(BgUtilPTPBase, abc.ABC):
         jsrt_path = _determine_runtime_path(
             traverse_obj(self.ie.get_param('js_runtimes'), (self._JSRT_EXEC, 'path')),
             self._JSRT_EXEC)
+
         try:
-            output, _, returncode = Popen.run(
-                [jsrt_path, '--version'], env=self._jsrt_envs(), timeout=5.0,
-                text=True, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-            output = output.strip()
-        except subprocess.TimeoutExpired:
+            output = self._run_and_strip(jsrt_path, '--version', timeout=5.0)
+        except PoTokenProviderError as e:
             self.logger.debug(
-                f'Failed to check {self._JSRT_NAME} version: {self._JSRT_NAME} process '
-                'did not finish in 5.0 seconds', once=True)
+                f'Failed to check {self._JSRT_NAME} version: {e}', once=True)
             return None
-        except FileNotFoundError:
-            self.logger.debug(
-                f'{self._JSRT_NAME} executable not found. Please ensure {self._JSRT_NAME} is '
-                'installed and available in PATH or passed to yt-dlp with --js-runtimes.', once=True)
-            return None
-        mobj = re.search(self._JSRT_VSN_REGEX, output)
-        if returncode or not mobj:
-            self.logger.debug(
-                f'Failed to check {self._JSRT_NAME} version. '
-                f'{self._JSRT_NAME} returned {returncode} exit status. '
-                f'Process output:\n{output}', once=True)
-            return None
-        if self._jsrt_has_support(mobj.group(1)):
-            return jsrt_path
+
+        if mobj := re.search(self._JSRT_VSN_REGEX, output):
+            if self._jsrt_has_support(mobj.group(1)):
+                return jsrt_path
+
+        self.logger.debug(
+            f'Failed to check {self._JSRT_NAME} version.'
+            f'Version regex match failed. Process output:\n{output}', once=True)
+        return None
 
     def _jsrt_has_support(self, v: str) -> bool:
         if self._jsrt_vsn_tup(v) >= self._JSRT_MIN_VER:
@@ -183,6 +176,35 @@ class BgUtilScriptPTPBase(BgUtilPTPBase, abc.ABC):
     def is_available(self) -> bool:
         return self._check_script(self._script_path)
 
+    def _run_and_strip(self, *args: str, timeout: int | float | None = None, **kw) -> str:
+        args_str = ' '.join(map(shell_quote, args))
+        try:
+            self.logger.debug(f'Executing command: {args_str}')
+            output, _, returncode = Popen.run(
+                args, env=self._jsrt_envs(), timeout=timeout, text=True,
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, **kw)
+            if returncode:
+                raise subprocess.CalledProcessError(returncode, args, output=output)
+            return output.strip()
+        except subprocess.TimeoutExpired as e:
+            raise PoTokenProviderError(
+                f'Timeout expired running {args_str}. '
+                f'The {self._JSRT_NAME} process did not finish in {e.timeout} seconds.'
+                + f' Process stdout:\n{e.output}' if e.output else '')
+        except subprocess.CalledProcessError as e:
+            raise PoTokenProviderError(
+                f'Error running {args_str}. '
+                f'{self._JSRT_NAME} returned {e.returncode} exit status.'
+                + f' Process stdout:\n{e.output}' if e.output else '')
+        except FileNotFoundError as e:
+            raise PoTokenProviderError(
+                f'{self._JSRT_NAME} executable not found. Please ensure {self._JSRT_NAME} is '
+                f'installed and available in PATH or passed to yt-dlp with --js-runtimes.',
+                expected=True)
+        except Exception as e:
+            raise PoTokenProviderError(
+                f'Error running {args_str} (caused by {e!r}).')
+
     def _check_script_impl(self, script_path) -> bool:
         if not os.path.isfile(script_path):
             self.logger.debug(
@@ -195,17 +217,12 @@ class BgUtilScriptPTPBase(BgUtilPTPBase, abc.ABC):
             return False
         if not self._jsrt_path:
             return False
-        stdout, _, returncode = Popen.run(
-            [self._jsrt_path, *self._jsrt_args(), script_path, '--version'],
-            env=self._jsrt_envs(), timeout=30.0,
-            text=True, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
-        stdout = stdout.strip()
-        if returncode:
-            self.logger.warning(
-                f'Failed to check script version. '
-                f'Script returned {returncode} exit status. '
-                f'Script stdout:\n{stdout}',
-                once=True)
+        try:
+            stdout = self._run_and_strip(
+                self._jsrt_path, *self._jsrt_args(), script_path, '--version',
+                timeout=30.0)
+        except PoTokenProviderError as e:
+            self.logger.warning(f'Failed to check script version: {e}', once=True)
             return False
         else:
             self._check_version(stdout, name='script')
@@ -215,15 +232,17 @@ class BgUtilScriptPTPBase(BgUtilPTPBase, abc.ABC):
         self,
         request: PoTokenRequest,
     ) -> PoTokenResponse:
-        # used for CI check
-        self.logger.trace(
-            f'Generating POT via script: {self._script_path}')
+        content_binding, _ = get_webpo_content_binding(request)
+        if content_binding is None:
+            raise PoTokenProviderRejectedRequest('Could not get WebPO content binding')
 
-        command_args = [self._jsrt_path, *self._jsrt_args(), self._script_path]
+        command_args = [
+            self._jsrt_path, *self._jsrt_args(), self._script_path,
+            '-c', content_binding,
+            '--innertube-context', json.dumps(request.innertube_context),
+        ]
         if proxy := request.request_proxy:
             command_args.extend(['-p', proxy])
-        command_args.extend(['-c', get_webpo_content_binding(request)[0]])
-        command_args.extend(['--innertube-context', json.dumps(request.innertube_context)])
         if request.bypass_cache:
             command_args.append('--bypass-cache')
         if request.request_source_address:
@@ -232,43 +251,31 @@ class BgUtilScriptPTPBase(BgUtilPTPBase, abc.ABC):
         if request.request_verify_tls is False:
             command_args.append('--disable-tls-verification')
 
+        # used for CI check
+        self.logger.trace(
+            f'Generating POT via script: {self._script_path}')
         self.logger.info(
             f'Generating a {request.context.value} PO Token for '
-            f'{request.internal_client_name} client via bgutil script',
-        )
-        self.logger.debug(
-            f'Executing command to get POT via script: {" ".join(map(shell_quote, command_args))}')
+            f'{request.internal_client_name} client via bgutil script')
 
-        try:
-            stdout, _, returncode = Popen.run(
-                command_args, env=self._jsrt_envs(), timeout=self._GETPOT_TIMEOUT,
-                text=True, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
-            stdout_lines = stdout.strip().splitlines()
-            json_resp = stdout_lines.pop()
-        except subprocess.TimeoutExpired as e:
-            raise PoTokenProviderError(
-                f'_get_pot_via_script failed: Timeout expired when trying to run script (caused by {e!r})')
-        except Exception as e:
-            raise PoTokenProviderError(
-                f'_get_pot_via_script failed: Unable to run script (caused by {e!r})') from e
+        stdout_lines = self._run_and_strip(*command_args, timeout=self._GETPOT_TIMEOUT).splitlines()
+        if not stdout_lines:
+            raise PoTokenProviderError('Script stdout is empty.')
 
+        # The JSON response is always the last line
+        json_resp = stdout_lines.pop()
+        self.logger.trace(f'JSON response:\n{json_resp}')
         if stdout_extra := '\n'.join(stdout_lines):
-            self.logger.debug(f'script stdout:\n{stdout_extra}')
-        if returncode:
-            raise PoTokenProviderError(
-                f'_get_pot_via_script failed with returncode {returncode}')
+            self.logger.debug(f'Script stdout:\n{stdout_extra}')
 
         try:
-            self.logger.trace(f'JSON response:\n{json_resp}')
-            # The JSON response is always the last line
             script_data_resp = json.loads(json_resp)
         except json.JSONDecodeError as e:
             raise PoTokenProviderError(
-                f'Error parsing JSON response from _get_pot_via_script (caused by {e!r})') from e
-        if 'poToken' not in script_data_resp:
-            raise PoTokenProviderError(
-                'The script did not respond with a po_token')
-        return PoTokenResponse(po_token=script_data_resp['poToken'])
+                f'Error parsing JSON response from script (caused by {e!r}).')
+        if pot := script_data_resp.get('poToken'):
+            return PoTokenResponse(po_token=pot)
+        raise PoTokenProviderError('The script did not respond with a poToken.')
 
 
 @register_provider
@@ -312,11 +319,12 @@ class BgUtilScriptDenoPTP(BgUtilScriptPTPBase):
         )
 
     def _jsrt_envs(self) -> dict:
-        process_env = os.environ.copy()
-        process_env['DENO_NO_PROMPT'] = '1'
-        process_env['DENO_NO_UPDATE_CHECK'] = '1'
-        process_env['FORCE_COLOR'] = 'false'
-        return process_env
+        return {
+            **os.environ,
+            'DENO_NO_PROMPT': '1',
+            'DENO_NO_UPDATE_CHECK': '1',
+            'FORCE_COLOR': 'false',
+        }
 
 
 __all__ = [
