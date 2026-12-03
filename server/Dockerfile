@@ -25,7 +25,7 @@ EXPOSE 4416
 ENTRYPOINT ["/usr/local/bin/node", "build/main.js"]
 CMD ["--host", "0.0.0.0"]
 
-FROM denoland/deno:debian-2.9.5 AS server_deno
+FROM denoland/deno:debian-2.9.8 AS server_deno
 USER deno
 WORKDIR /app
 ENV DENO_DIR=/app/.cache/deno
