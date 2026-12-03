@@ -190,13 +190,13 @@ class BgUtilScriptPTPBase(BgUtilPTPBase, abc.ABC):
             raise PoTokenProviderError(
                 f'Timeout expired running {args_str}. '
                 f'The {self._JSRT_NAME} process did not finish in {e.timeout} seconds.'
-                + f' Process stdout:\n{e.output}' if e.output else '')
+                + (f' Process stdout:\n{e.output}' if e.output else ''))
         except subprocess.CalledProcessError as e:
             raise PoTokenProviderError(
                 f'Error running {args_str}. '
                 f'{self._JSRT_NAME} returned {e.returncode} exit status.'
-                + f' Process stdout:\n{e.output}' if e.output else '')
-        except FileNotFoundError as e:
+                + (f' Process stdout:\n{e.output}' if e.output else ''))
+        except FileNotFoundError:
             raise PoTokenProviderError(
                 f'{self._JSRT_NAME} executable not found. Please ensure {self._JSRT_NAME} is '
                 f'installed and available in PATH or passed to yt-dlp with --js-runtimes.',
