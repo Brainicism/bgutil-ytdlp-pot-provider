@@ -23,7 +23,7 @@
         "format": "npx prettier --write 'src/**/*.{js,ts}'"
     },
     "dependencies": {
-        "axios": "^1.21.1",
+        "axios": "^1.22.0",
         "bgutils-js": "^4.0.3",
         "canvas": "^3.2.3",
         "commander": "^15.1.0",
