@@ -23,36 +23,36 @@
         "format": "npx prettier --write 'src/**/*.{js,ts}'"
     },
     "dependencies": {
-        "axios": "^1.20.0",
+        "axios": "^1.22.0",
         "bgutils-js": "^4.0.3",
         "canvas": "^3.2.3",
-        "commander": "^15.0.0",
-        "express": "^5.2.1",
+        "commander": "^15.1.0",
+        "express": "^5.3.0",
         "jsdom": "^29.1.1",
-        "proxy-agent": "^8.0.2",
-        "youtubei.js": "^18.1.0"
+        "proxy-agent": "^8.0.3",
+        "youtubei.js": "^18.3.0"
     },
     "devDependencies": {
-        "@commander-js/extra-typings": "^15.0.0",
+        "@commander-js/extra-typings": "^15.1.0",
         "@eslint/js": "^10.0.1",
         "@types/express": "^5.0.6",
         "@types/jsdom": "^28.0.3",
-        "@types/node": "^26.6.4",
-        "@typescript-eslint/parser": "^8.71.0",
-        "eslint": "^10.11.0",
-        "eslint-config-prettier": "^10.1.8",
+        "@types/node": "^26.6.11",
+        "@typescript-eslint/parser": "^8.74.0",
+        "eslint": "^10.16.0",
+        "eslint-config-prettier": "^10.1.9",
         "eslint-plugin-only-warn": "^1.2.1",
-        "eslint-plugin-prettier": "^5.5.6",
-        "prettier": "^3.9.9",
+        "eslint-plugin-prettier": "^5.5.7",
+        "prettier": "^3.10.2",
         "swc-node": "^1.0.0",
         "typescript": "^6.0.3",
-        "typescript-eslint": "^8.71.0"
+        "typescript-eslint": "^8.74.0"
     },
     "overrides": {
         "basic-ftp": "6.2.1"
     },
     "allowScripts": {
         "canvas@3.2.3": true,
-        "@swc/core@1.16.0": true
+        "@swc/core@1.16.22": true
     }
 }
