@@ -43,7 +43,7 @@
         "eslint-config-prettier": "^10.1.9",
         "eslint-plugin-only-warn": "^1.2.1",
         "eslint-plugin-prettier": "^5.5.7",
-        "prettier": "^3.10.1",
+        "prettier": "^3.10.2",
         "swc-node": "^1.0.0",
         "typescript": "^6.0.3",
         "typescript-eslint": "^8.74.0"
